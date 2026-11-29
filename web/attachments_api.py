@@ -18,6 +18,7 @@ from collections import defaultdict, deque
 from fastapi import HTTPException, Request, Response
 from sqlalchemy import func, insert, select, update
 
+from crypto_engine.attachment_tools import DEFAULT_MAX_BYTES, KINDS, SIZE_ENV
 from server.db import attachments, users
 from server.storage import StorageError
 
@@ -37,8 +38,7 @@ def _int_env(name, default, minimum=1):
 
 class AttachmentConfig:
     def __init__(self):
-        self.image_max = _int_env("ATTACHMENT_IMAGE_MAX_BYTES", 10 * MIB)
-        self.video_max = _int_env("ATTACHMENT_VIDEO_MAX_BYTES", 50 * MIB)
+        self.limits = {kind: _int_env(SIZE_ENV[kind], DEFAULT_MAX_BYTES[kind]) for kind in KINDS}
         self.user_quota = _int_env("ATTACHMENT_USER_QUOTA_BYTES", 200 * MIB)
         self.retention = _int_env("ATTACHMENT_RETENTION_DAYS", 7) * 86400
         self.url_ttl = _int_env("ATTACHMENT_URL_TTL_SECONDS", 300, 30)
@@ -47,7 +47,7 @@ class AttachmentConfig:
         self.url_rate = _int_env("ATTACHMENT_URLS_PER_MINUTE", 120)
 
     def limit(self, kind):
-        return self.image_max if kind == "image" else self.video_max
+        return self.limits[kind]
 
     def max_ciphertext(self, kind):
         plain = self.limit(kind)
@@ -55,8 +55,7 @@ class AttachmentConfig:
 
     def public(self):
         return {
-            "image_max": self.image_max,
-            "video_max": self.video_max,
+            **{f"{kind}_max": limit for kind, limit in self.limits.items()},
             "user_quota": self.user_quota,
             "retention_seconds": self.retention,
             "chunk": CHUNK,
@@ -172,7 +171,8 @@ class AttachmentAPI:
                 and HEX32.match(att_id)
                 and isinstance(recipient, str)
                 and 0 < len(recipient) <= 200
-                and kind in ("image", "video")
+                and isinstance(kind, str)
+                and kind in KINDS
                 and type(size) is int
                 and 0 < size
                 and isinstance(digest, str)

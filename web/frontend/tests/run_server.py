@@ -25,6 +25,7 @@ with tempfile.TemporaryDirectory(prefix="cns-browser-e2e-") as root:
     certs.CERT_PATH = str(Path(root) / "server.crt")
     certs.generate(force=True)
     import server.server as sm
+    from server.lockout import LockoutGuard
     from server.security_log import log_event
 
     sm.log_event = lambda event, **fields: log_event(
@@ -34,7 +35,8 @@ with tempfile.TemporaryDirectory(prefix="cns-browser-e2e-") as root:
     from crypto_engine.signatures import generate_keypair, serialize_public_key
     from web.app import create_app
 
-    relay = sm.ChatServer("127.0.0.1", 0)
+    # Independent browser contexts share loopback. Per-address limits are covered in pytest.
+    relay = sm.ChatServer("127.0.0.1", 0, lockout=LockoutGuard(addr_limit=60))
     relay.listen()
     thread = threading.Thread(target=relay.serve_forever, daemon=True)
     thread.start()

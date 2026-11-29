@@ -315,10 +315,19 @@ The lab is intentionally ephemeral; reset/restart can erase its DB, captures and
 sandbox identities. No main credentials belong in that service.
 
 After any redeploy, test health, proxy trust, HTTPS/WSS, receipt key identity and one
-fresh chat. A dropped browser connection discards session keys/tokens, retries the
-transport with bounded exponential backoff, then requires password login and a fresh
-signed handshake. It never silently resumes the old key. Explicit Disconnect stops
-retrying, and an unauthenticated idle socket does not loop forever to keep Render awake.
+fresh chat. When a browser connection drops, the tab discards the old session keys
+and API token, ends any active call and retries the transport with bounded exponential
+backoff. While the original tab retains the password in memory, it reauthenticates
+automatically and waits for a fresh signed handshake before enabling sending.
+**Disconnect** clears the in-memory password and stops retries. Log in manually
+after reloading or closing the tab, if a newer login replaces the session, or if
+automatic recovery fails. Unauthenticated idle sockets still time out.
+
+For document demos, the `mislabelled_document` receiver-side defence is implemented
+and tested with a signed inert fixture. The lab console has no live button for it.
+Netproxy's applicability to routed document traffic is source-confirmed, with a
+live PDF upload and verified download in forward mode. The other proxy actions
+have no live PDF test result.
 
 Before the demo: open both URLs roughly two minutes early, enter the lab code,
 connect victims, and keep key/evidence backups locally. After the demo: close both

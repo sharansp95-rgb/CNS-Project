@@ -1,8 +1,9 @@
 // Magic-byte type detection, metadata stripping and filename sanitising for
 // attachments. Pure byte functions: no DOM, so they run under Vitest too.
-export type Kind = "image" | "video";
+import type { Kind } from "./kinds";
+
 export interface Sniffed {
-  kind: Kind;
+  kind: Exclude<Kind, "document">;
   mime: string;
   ext: string;
 }
@@ -51,16 +52,6 @@ export function sniff(b: Uint8Array): Sniffed | null {
   }
   return null;
 }
-export const ALLOWED_MIME = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "video/mp4",
-  "video/webm",
-  "video/quicktime",
-];
-
 const concatBytes = (parts: Uint8Array[]) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let i = 0;

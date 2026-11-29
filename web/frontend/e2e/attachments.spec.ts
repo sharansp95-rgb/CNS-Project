@@ -1,33 +1,9 @@
-import { test, expect, type Page, type Browser } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-const runId = process.env.E2E_RUN_ID || Date.now().toString(36);
-const password = "Browser-test-password-42!";
+import { pair, OBJECT_URL, password, runId } from "./attachment-pair";
 const fx = (n: string) =>
   fileURLToPath(new URL("./fixtures/" + n, import.meta.url));
-async function pair(browser: Browser, tag: string) {
-  const prefix = `${browser.browserType().name()}_${runId}_${tag}_`;
-  const [a, b] = await Promise.all([
-    browser.newContext(),
-    browser.newContext(),
-  ]);
-  const [pa, pb] = [await a.newPage(), await b.newPage()];
-  for (const [page, me, peer] of [
-    [pa, "alice", "bob"],
-    [pb, "bob", "alice"],
-  ] as const) {
-    await page.goto("/");
-    await page.getByLabel("Username", { exact: true }).fill(prefix + me);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByLabel("Peer username", { exact: true }).fill(prefix + peer);
-    await page.getByRole("button", { name: "Create an identity" }).click();
-  }
-  await expect(pa.getByLabel("Message", { exact: true })).toBeEnabled();
-  await expect(pb.getByLabel("Message", { exact: true })).toBeEnabled();
-  return { pa, pb, close: () => Promise.all([a.close(), b.close()]) };
-}
-// Local signed URL, or a presigned URL straight to the bucket in production.
-const OBJECT_URL = /\/api\/attachments\/object\/|X-Amz-Signature=/;
 const card = (p: Page) => p.getByTestId("attachment");
 // One shared pair for the whole file: the relay allows 20 register/login attempts per
 // address per minute, and the other suites share this server.
@@ -252,6 +228,10 @@ test("unsupported and disguised files are refused; paste and drop work", async (
                 bubbles: true,
                 cancelable: true,
               });
+        if (ev instanceof ClipboardEvent && !ev.clipboardData?.files.length) {
+          // Firefox drops files from the DataTransfer passed to a synthetic paste event.
+          Object.defineProperty(ev, "clipboardData", { value: dt });
+        }
         el.dispatchEvent(ev);
       },
       [png, target, kind] as const,

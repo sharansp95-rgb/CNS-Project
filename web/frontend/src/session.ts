@@ -3,8 +3,19 @@ import {
   sniff,
   stripMetadata,
   sanitizeFilename,
-  type Kind,
+  type Sniffed,
 } from "./attachments/media";
+import {
+  checkOfficeExtension,
+  sniffDocument,
+  verifyDocumentPlaintext,
+} from "./attachments/documents";
+import {
+  DOCUMENT_EXTENSIONS,
+  extension,
+  extensions,
+  type Kind,
+} from "./attachments/kinds";
 import {
   encryptFile,
   decryptFile,
@@ -27,12 +38,10 @@ export interface Message {
   message: string;
   receipt: Envelope;
 }
-export interface AttachmentLimits {
-  image_max: number;
-  video_max: number;
+export type AttachmentLimits = Record<`${Kind}_max`, number> & {
   user_quota: number;
   retention_seconds: number;
-}
+};
 export interface OpenedAttachment {
   url: string;
   mime: string;
@@ -80,7 +89,7 @@ export class Session {
   rejectedNonces = new Set<string>();
   chain: Promise<unknown> = Promise.resolve();
   closed = false;
-  opened = new Map<string, OpenedAttachment>();
+  private opened = new Map<string, OpenedAttachment>();
   calls: CallManager;
   limits?: AttachmentLimits;
   private pingTimer?: ReturnType<typeof setInterval>;
@@ -817,26 +826,42 @@ export class Session {
     );
     // Reject before reading whole oversized files into memory.
     if (file.size === 0) throw Error("That file is empty");
-    if (file.size > this.limits.video_max)
-      throw Error(
-        `File exceeds the ${this.limits.video_max / 2 ** 20} MiB limit`,
-      );
+    const ext = extension(file.name);
+    checkOfficeExtension(ext);
+    const namedDocument = DOCUMENT_EXTENSIONS.has(ext);
+    const ceiling = namedDocument
+      ? this.limits.document_max
+      : Math.max(
+          this.limits.image_max,
+          this.limits.video_max,
+          this.limits.document_max,
+        );
+    if (file.size > ceiling)
+      throw Error(`File exceeds the ${ceiling / 2 ** 20} MiB limit`);
     let bytes = new Uint8Array(await file.arrayBuffer());
-    const type = sniff(bytes);
-    if (!type)
-      throw Error(
-        "Unsupported file type. Allowed: JPEG, PNG, WebP, GIF, MP4, WebM, QuickTime (.mov)",
-      );
-    const max =
-      type.kind === "image" ? this.limits.image_max : this.limits.video_max;
+    let type: Sniffed | { kind: "document"; mime: string; ext: string } | null =
+      namedDocument ? null : sniff(bytes);
+    if (!type) {
+      const mime = await sniffDocument(bytes, file.name);
+      const allowed = extensions("document", mime);
+      if (!allowed.includes(ext))
+        throw Error(
+          "Unsupported file type or filename extension. Allowed documents: PDF, DOCX, PPTX, XLSX, TXT and CSV",
+        );
+      type = { kind: "document", mime, ext };
+    }
+    const max = this.limits[`${type.kind}_max`];
     if (bytes.length > max)
       throw Error(
-        `${type.kind === "image" ? "Images" : "Videos"} are limited to ${max / 2 ** 20} MiB`,
+        `A file of kind ${type.kind} is limited to ${max / 2 ** 20} MiB`,
       );
     const stripped = opts.stripMetadata && type.kind === "image";
     if (stripped)
       bytes = stripMetadata(bytes, type.mime) as Uint8Array<ArrayBuffer>;
-    const thumb = await makeThumbnail(bytes, type.mime, type.kind);
+    const thumb =
+      type.kind === "document"
+        ? undefined
+        : await makeThumbnail(bytes, type.mime, type.kind);
     const { ciphertext, secrets } = await encryptFile(bytes, {
       signal: opts.signal,
       onProgress: (d, t) => say("Encrypting", d / t),
@@ -887,14 +912,21 @@ export class Session {
       ...secrets,
       name: sanitizeFilename(file.name, type.ext),
       mime: type.mime,
-      kind: type.kind as Kind,
-      ...(thumb ? { thumb: c.b64(thumb) } : {}),
+      kind: type.kind,
+      ...(type.kind === "document"
+        ? { thumb: null }
+        : thumb
+          ? { thumb: c.b64(thumb) }
+          : {}),
       ...(stripped ? { stripped: true } : {}),
     };
     await this.sendMessage(encodeDescriptor(descriptor));
-    this.opened.set(descriptor.id, {
+    this.opened.set(encodeDescriptor(descriptor), {
       url: URL.createObjectURL(
-        new Blob([bytes as BlobPart], { type: type.mime }),
+        new Blob([bytes], {
+          type:
+            type.kind === "document" ? "application/octet-stream" : type.mime,
+        }),
       ),
       mime: type.mime,
       name: descriptor.name,
@@ -902,13 +934,16 @@ export class Session {
     });
     this.changed();
   }
+  getOpenedAttachment(d: Descriptor): OpenedAttachment | undefined {
+    return this.opened.get(encodeDescriptor(d));
+  }
   /** Download, verify the ciphertext hash, decrypt, verify the plaintext hash and type. */
   async openAttachment(
     d: Descriptor,
     onProgress?: (p: Progress) => void,
     signal?: AbortSignal,
   ): Promise<OpenedAttachment> {
-    const have = this.opened.get(d.id);
+    const have = this.getOpenedAttachment(d);
     if (have) return have;
     if (!this.apiToken) throw Error("Log in to download attachments");
     const say = (stage: Stage, fraction = 0) =>
@@ -939,12 +974,25 @@ export class Session {
       ct_sha256: d.ct_sha256,
       pt_sha256: d.pt_sha256,
     };
-    let plain: Uint8Array;
+    let plain: Uint8Array<ArrayBuffer>;
+    let ext: string;
     try {
       plain = await decryptFile(ciphertext, secrets, {
         signal,
         onProgress: (n, t) => say("Decrypting", n / t),
       });
+      // A signed descriptor cannot vouch for content supplied by its own sender.
+      if (d.kind === "document") {
+        ext = await verifyDocumentPlaintext(plain, d);
+      } else {
+        const type = sniff(plain);
+        if (!type || type.mime !== d.mime)
+          throw new AttachmentError(
+            "type",
+            "Attachment rejected: content does not match its declared type",
+          );
+        ext = type.ext;
+      }
     } catch (e) {
       if (e instanceof AttachmentError) {
         this.wireNote("in", "attachment_rejected", {
@@ -960,22 +1008,18 @@ export class Session {
       }
       throw e;
     }
-    // Never trust the sender's declared type: re-check the decrypted bytes.
-    const type = sniff(plain);
-    if (!type || type.mime !== d.mime)
-      throw new AttachmentError(
-        "type",
-        "Attachment rejected: content does not match its declared type",
-      );
+    if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
     const opened = {
       url: URL.createObjectURL(
-        new Blob([plain as BlobPart], { type: type.mime }),
+        new Blob([plain], {
+          type: d.kind === "document" ? "application/octet-stream" : d.mime,
+        }),
       ),
-      mime: type.mime,
-      name: sanitizeFilename(d.name, type.ext),
+      mime: d.mime,
+      name: sanitizeFilename(d.name, ext),
       size: plain.length,
     };
-    this.opened.set(d.id, opened);
+    this.opened.set(encodeDescriptor(d), opened);
     this.changed();
     return opened;
   }

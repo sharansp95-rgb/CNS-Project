@@ -59,7 +59,7 @@ export function AttachmentCard({
   const [error, setError] = useState("");
   const [videoError, setVideoError] = useState(false);
   const abort = useRef<AbortController>(undefined);
-  const opened = session.opened.get(d.id);
+  const opened = session.getOpenedAttachment(d);
   async function open() {
     setError("");
     abort.current = new AbortController();
@@ -77,10 +77,18 @@ export function AttachmentCard({
     }
   }
   function save(a: OpenedAttachment) {
-    const link = document.createElement("a");
+    // Downloads from a same-origin lab frame use the enclosing page. WebKit
+    // otherwise checks the blob URL against the parent's frame-src policy.
+    const page =
+      d.kind === "document"
+        ? (window.frameElement?.ownerDocument ?? document)
+        : document;
+    const link = page.createElement("a");
     link.href = a.url;
     link.download = a.name; // sanitized, extension from the verified content type
+    page.body.append(link);
     link.click();
+    link.remove();
   }
   const thumb = d.thumb ? "data:image/jpeg;base64," + d.thumb : undefined;
   return (
@@ -88,7 +96,7 @@ export function AttachmentCard({
       className={"bubble attachment " + (mine ? "sent" : "received")}
       data-testid="attachment"
     >
-      {opened && d.kind === "video" ? (
+      {d.kind === "document" ? null : opened && d.kind === "video" ? (
         <video
           src={opened.url}
           controls
@@ -141,6 +149,9 @@ export function AttachmentCard({
           {mb(d.size)} · {d.kind}
         </span>
       </div>
+      {d.mime === "text/csv" && (
+        <p className="small">Formulas in this CSV may run in a spreadsheet.</p>
+      )}
       {opened && d.kind === "video" && videoError && (
         <p className="small" role="status">
           This browser cannot play this video. Use Save to download the verified
@@ -168,6 +179,16 @@ export function AttachmentCard({
         </p>
       )}
       <div className="att-actions">
+        {d.kind === "document" && !opened && (
+          <button
+            className="att-thumb"
+            onClick={() => void open()}
+            disabled={!!progress}
+            aria-label={`Verify document ${d.name}`}
+          >
+            Verify document
+          </button>
+        )}
         {opened && <button onClick={() => save(opened)}>Save</button>}
         <button
           onClick={(event) => onReceipt(event.currentTarget)}

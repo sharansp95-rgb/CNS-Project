@@ -176,7 +176,7 @@ test("public verification names the edited message without uploading the file", 
   expect(uploads).toBe(0);
 });
 
-test("a dropped connection reconnects, requires login and derives a different signed session", async ({
+test("a dropped connection reconnects automatically and derives a different signed session", async ({
   browser,
 }) => {
   const a = await browser.newPage(),
@@ -217,16 +217,17 @@ test("a dropped connection reconnects, requires login and derives a different si
     const before = await a.evaluate(() => (window as any).handshakeKeys.at(-1));
     expect(before).toBeTruthy();
     await a.evaluate(() => (window as any).testSockets.at(-1).close());
-    await expect(a.getByRole("status")).toContainText("Reconnecting…");
-    await expect(a.getByRole("status")).toContainText("log in again");
-    await expect(b.getByLabel("Message", { exact: true })).toBeDisabled();
-    await a.getByLabel("Password", { exact: true }).fill(password);
-    await a.getByRole("button", { name: "Log in", exact: false }).click();
+    await expect
+      .poll(async () => {
+        const key = await a.evaluate(() =>
+          (window as any).handshakeKeys.at(-1),
+        );
+        return Boolean(key && key !== before);
+      })
+      .toBe(true);
     await expect(a.getByLabel("Message", { exact: true })).toBeEnabled();
     await expect(b.getByLabel("Message", { exact: true })).toBeEnabled();
-    const after = await a.evaluate(() => (window as any).handshakeKeys.at(-1));
-    expect(after).toBeTruthy();
-    expect(after).not.toBe(before);
+    await expect(a.getByLabel("Password", { exact: true })).toHaveCount(0);
     await a
       .getByLabel("Message", { exact: true })
       .fill("Fresh session after reconnect");

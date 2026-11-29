@@ -3,6 +3,7 @@ import {
   test,
   expect,
 } from "../../web/frontend/node_modules/@playwright/test/index.js";
+import documents from "../../tests/fixtures/document_attachments.json";
 // The lab allows 10 access-session starts per minute per address. Every test starts one,
 // so pace them: wait just long enough that no more than 9 fall inside any 61 seconds.
 const starts: number[] = [];
@@ -213,7 +214,6 @@ test("untouched lab attachment opens (control for the attachment attacks)", asyn
   );
 });
 
-// ---- voice-call attacks (fake microphone: Chromium; WebKit has none) ----------
 async function enter(page: any) {
   await page.goto("/");
   const gate = page.getByLabel("Lab access code", { exact: true });
@@ -239,6 +239,67 @@ async function enter(page: any) {
   await expect(bob.getByLabel("Message", { exact: true })).toBeEnabled();
   return { alice, bob };
 }
+
+test("the lab victim bundle verifies and downloads an encrypted PDF", async ({
+  page,
+}) => {
+  const file = documents.find((fixture) => fixture.name === "report.pdf")!;
+  const buffer = Buffer.from(file.bytes, "base64");
+  const { alice, bob } = await enter(page);
+  await alice.getByLabel("Attach file").setInputFiles({
+    name: file.name,
+    mimeType: file.mime,
+    buffer,
+  });
+  const card = bob.getByTestId("attachment");
+  await expect(card).toContainText(file.name);
+  await page
+    .getByRole("button", { name: "Bob opens newest attachment", exact: true })
+    .click();
+  await expect(card.locator("img, video, iframe, embed, object")).toHaveCount(
+    0,
+  );
+  const download = page.waitForEvent("download", { timeout: 10000 });
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await download).suggestedFilename()).toBe(file.name);
+  await expect(page.locator("#detections")).not.toContainText(
+    "attachment_rejected",
+  );
+});
+
+test("the lab victim reports a corrupted PDF storage response", async ({
+  page,
+}) => {
+  const file = documents.find((fixture) => fixture.name === "report.pdf")!;
+  const { alice, bob } = await enter(page);
+  await alice.getByLabel("Attach file").setInputFiles({
+    name: file.name,
+    mimeType: file.mime,
+    buffer: Buffer.from(file.bytes, "base64"),
+  });
+  await expect(bob.getByTestId("attachment")).toContainText(file.name);
+  await page.route("**/api/attachments/object/**", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const body = Buffer.from(await response.body());
+    body[0] ^= 1;
+    await route.fulfill({ response, body });
+  });
+  await page
+    .getByRole("button", { name: "Bob opens newest attachment", exact: true })
+    .click();
+  await expect(bob.getByTestId("attachment").getByRole("alert")).toContainText(
+    "Attachment tampered or corrupted: ciphertext hash mismatch",
+  );
+  await expect(
+    bob.getByRole("button", { name: "Save", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.locator("#detections")).toContainText(
+    "attachment_rejected — ciphertext_hash",
+  );
+});
+
+// ---- voice-call attacks (fake microphone: Chromium; WebKit has none) ----------
 const callPanel = (f: any) => f.getByRole("dialog", { name: "Voice call" });
 const needsMic = (browserName: string) =>
   test.skip(browserName !== "chromium", "WebKit has no fake microphone");

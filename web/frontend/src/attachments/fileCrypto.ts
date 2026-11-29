@@ -17,6 +17,9 @@ export type Failure =
   | "plaintext_hash"
   | "size"
   | "download"
+  | "document_invalid"
+  | "legacy_office"
+  | "macros"
   | "type";
 export class AttachmentError extends Error {
   constructor(
@@ -108,7 +111,7 @@ export async function decryptFile(
     onProgress?: (done: number, total: number) => void;
     signal?: AbortSignal;
   } = {},
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   if (
     ciphertext.length !== s.ct_size ||
     s.ct_size !== ciphertextSize(s.size, s.chunk)

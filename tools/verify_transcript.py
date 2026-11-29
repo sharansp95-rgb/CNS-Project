@@ -37,7 +37,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from crypto_engine.attachment_tools import is_attachment_message, parse_descriptor
+from crypto_engine.attachment_tools import (
+    AttachmentError,
+    decrypt_file,
+    is_attachment_message,
+    parse_descriptor,
+    verify_document_plaintext,
+)
 from crypto_engine.call_tools import is_call_message, parse_signal
 from crypto_engine.evidence_tools import V1, V2, sha256, valid_hash, verify_receipt
 from crypto_engine.hash_chain import (  # noqa: E402
@@ -417,7 +423,8 @@ def main(argv=None):
     for path in args.check_file:
         try:
             with open(path, "rb") as stream:
-                digest = sha256(stream.read())
+                attachment_bytes = stream.read()
+                digest = sha256(attachment_bytes)
         except OSError as exc:
             print(f"Cannot read attachment file: {exc}", file=sys.stderr)
             return 2
@@ -430,6 +437,23 @@ def main(argv=None):
         report.heading(f"Attachment file check: {os.path.basename(path)}")
         if hits:
             for i, d, kind in hits:
+                if d["kind"] == "document":
+                    try:
+                        plain = (
+                            attachment_bytes
+                            if kind == "pt_sha256"
+                            else decrypt_file(attachment_bytes, d)
+                        )
+                        if len(plain) != d["size"]:
+                            raise AttachmentError("size", "size does not match the signed message")
+                        verify_document_plaintext(plain, d)
+                    except (AttachmentError, ValueError) as exc:
+                        report.bad(
+                            f"document for message #{i} rejected: {exc}",
+                            index=i,
+                            check="attachment file",
+                        )
+                        continue
                 what = (
                     "original (decrypted) file"
                     if kind == "pt_sha256"

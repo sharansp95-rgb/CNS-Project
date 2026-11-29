@@ -5,7 +5,9 @@ import {
   type Page,
   type BrowserContext,
 } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import documents from "../../../tests/fixtures/document_attachments.json" with { type: "json" };
 // The victims' URL is Mallory's proxy; the real HTTPS/WSS gateway sits behind it.
 const VICTIM = "https://localhost:8861";
 const MALLORY = "http://127.0.0.1:8863";
@@ -76,7 +78,7 @@ const decide = async (m: Page, action: string) => {
   await row.getByRole("button", { name: action, exact: true }).click();
 };
 
-test("chat, photo and voice call work through the proxy, and Mallory only sees ciphertext", async ({
+test("chat, photo, PDF and voice call work through the proxy, and Mallory only sees ciphertext", async ({
   browser,
   request,
 }) => {
@@ -89,6 +91,24 @@ test("chat, photo and voice call work through the proxy, and Mallory only sees c
     await expect(alice.getByText(`reply-${runId}`)).toBeVisible();
     await alice.getByLabel("Attach file").setInputFiles(fx("photo.png"));
     await expect(bob.getByTestId("attachment")).toHaveCount(1);
+    const pdf = documents.find(({ name }) => name === "report.pdf")!;
+    const bytes = Buffer.from(pdf.bytes, "base64");
+    await alice.getByLabel("Attach file").setInputFiles({
+      name: pdf.name,
+      mimeType: pdf.mime,
+      buffer: bytes,
+    });
+    const document = bob
+      .getByTestId("attachment")
+      .filter({ hasText: pdf.name });
+    await document
+      .getByRole("button", { name: "Verify document " + pdf.name })
+      .click();
+    const saving = bob.waitForEvent("download");
+    await document.getByRole("button", { name: "Save", exact: true }).click();
+    const download = await saving;
+    expect(download.suggestedFilename()).toBe(pdf.name);
+    expect(readFileSync((await download.path())!)).toEqual(bytes);
     await alice.getByRole("button", { name: "Start voice call" }).click();
     const panel = (p: Page) => p.getByRole("dialog", { name: "Voice call" });
     await panel(bob).getByRole("button", { name: "Accept" }).click();
@@ -120,6 +140,8 @@ test("chat, photo and voice call work through the proxy, and Mallory only sees c
       password,
       "register",
       '"type"',
+      pdf.name,
+      "%PDF-",
     ])
       expect(pcap.includes(Buffer.from(needle))).toBe(false);
   } finally {
@@ -136,7 +158,7 @@ test("Alter: the real TLS stack rejects the changed record and the browser loses
     await send(alice, "pay 500");
     await decide(mallory, "Alter");
     await expect(alice.getByRole("status")).toContainText(
-      /Reconnecting|Connection failed/,
+      /reconnecting automatically|connection failed/i,
     );
     await expect(feed(mallory)).toContainText(/ALTER.*|closed by the server/);
     await expect(feed(mallory)).toContainText("closed by the server");
@@ -155,7 +177,7 @@ test("Replay: the duplicate record breaks the connection", async ({
     await send(alice, "replay me");
     await decide(mallory, "Replay");
     await expect(alice.getByRole("status")).toContainText(
-      /Reconnecting|Connection failed/,
+      /reconnecting automatically|connection failed/i,
     );
     await expect(feed(mallory)).toContainText("REPLAY");
   } finally {
@@ -175,7 +197,7 @@ test("Drop: the message silently never arrives; the next one desynchronises TLS"
     await expect(bob.getByText("lost message")).toHaveCount(0);
     await send(alice, "after the gap");
     await expect(alice.getByRole("status")).toContainText(
-      /Reconnecting|Connection failed/,
+      /reconnecting automatically|connection failed/i,
       {
         timeout: 30000,
       },
@@ -228,9 +250,10 @@ test("a phone-sized browser reaches the proxy on the LAN address and chats with 
   test.skip(!state.lan, "this machine has no private LAN address");
   const phoneUrl: string = state.lan.url; // https://<lan ip>:8861, what the QR code encodes
   const tag = `ph${runId}`;
+  const { defaultBrowserType: _defaultBrowserType, ...phoneDevice } =
+    devices["iPhone 13"];
   const phone = await browser.newContext({
-    ...devices["iPhone 13"],
-    defaultBrowserType: undefined,
+    ...phoneDevice,
     permissions: ["microphone"],
   });
   const desktop = await browser.newContext();

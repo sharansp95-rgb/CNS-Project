@@ -15,6 +15,7 @@ import {
 import type { Progress, OpenedAttachment } from "./session";
 import { useDialog } from "./useDialog";
 import { describeRejection } from "./securityWarning";
+import { ATTACHMENT_ACCEPT } from "./attachments/kinds";
 
 function userMessage(error: unknown): string {
   if (error instanceof DOMException && error.name === "OperationError")
@@ -573,7 +574,7 @@ function App() {
                 <input
                   type="file"
                   aria-label="Attach file"
-                  accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mov"
+                  accept={ATTACHMENT_ACCEPT}
                   disabled={!session.key || !!sending}
                   onChange={(e) => {
                     void attach(e.target.files);
@@ -612,8 +613,9 @@ function App() {
               encrypting
               <small>
                 {strip
-                  ? "Location data is removed. Video metadata is not stripped."
+                  ? "Location data is removed from images."
                   : "Metadata, including GPS location, will be sent inside the encrypted file."}
+                {" Videos and documents keep their original metadata."}
               </small>
             </label>
             <footer>

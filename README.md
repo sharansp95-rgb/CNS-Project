@@ -99,6 +99,13 @@ created it: clearing that browser's storage loses it. Existing identities use
 **Log in**; registering the same username again is rejected. A lost
 identity/password has no recovery service.
 
+After an unexpected connection drop, the open browser tab discards its old
+session keys and API token. It retries with bounded backoff and reauthenticates
+automatically using the password held in that tab's memory. Sending resumes
+after a fresh signed handshake with the peer. A dropped connection ends any
+active call. Use **Log in** after closing or reloading the tab, choosing
+**Disconnect**, or if automatic recovery fails.
+
 For a combined desktop/browser roster or the macOS demo launcher:
 
 ```sh
@@ -175,6 +182,11 @@ the signed encrypted descriptor. Image EXIF removal is enabled by default; video
 metadata is not stripped. Unsupported MOV codecs offer verified download. Desktop
 clients preserve the descriptor for verification but show a web-only placeholder.
 
+This revision also supports PDF, DOCX, PPTX, XLSX, TXT and CSV attachments,
+with a 25 MiB default limit. The receiver checks the decrypted file type after
+verifying its hashes and offers a download. Legacy Office and macro-enabled
+files are rejected.
+
 Calls need HTTPS (localhost is the development exception), microphone permission and
 an online peer. Compare the four words and confirm them on both screens. The
 fingerprint must match the signed SDP before **Call verified**. `/?relay=1` forces
@@ -201,6 +213,10 @@ Delay them; the failures that follow (`bad record mac`, stalls) are produced by 
 real TLS stacks. Step-by-step script, browser (HTTPS/WSS) use and limits:
 [attack_lab/README.md](attack_lab/README.md#network-attacker-demo-fake-wi-fi).
 
+Netproxy's applicability to routed document traffic is source-confirmed. A live
+PDF upload and verified download passed in forward mode. The other proxy
+actions have no live PDF test result.
+
 ## Running the Attack Lab
 
 ```sh
@@ -215,6 +231,9 @@ attack and send a message. The console separates attempted actions from reports
 produced by real client checks. The media-certificate case simulates the observed
 certificate in the lab; it is labeled and is not a live network MITM. Other relay
 attacks operate on real envelopes. [Lab guide](attack_lab/README.md).
+
+The `mislabelled_document` receiver-side defence is implemented and tested with
+a signed inert fixture. The Attack Lab console has no live button for it.
 
 Compatibility wrappers remain in `demo/run_*_demo.py` because docs/tests still use
 them; implementations live in `attack_lab/scripts/`. Each uses temporary sandbox

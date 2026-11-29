@@ -6,6 +6,14 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  encodeDescriptor,
+  parseDescriptor,
+  type Descriptor,
+} from "../src/attachments/descriptor";
+import { encryptFile } from "../src/attachments/fileCrypto";
+import * as transfer from "../src/attachments/transfer";
+import fixtures from "../../../tests/fixtures/document_attachments.json";
 class Socket {
   static OPEN = 1;
   readyState = 1;
@@ -17,6 +25,7 @@ class Socket {
   addEventListener() {}
 }
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -55,6 +64,129 @@ async function pair() {
 }
 const lastChat = (s: Session) =>
   (s.socket as any).sent.filter((e: any) => e.type === "chat").at(-1);
+
+async function documentFixture(name = "report.pdf") {
+  const fixture = fixtures.find((value) => value.name === name)!;
+  const bytes = Uint8Array.from(Buffer.from(fixture.bytes, "base64"));
+  const { ciphertext, secrets } = await encryptFile(bytes);
+  const descriptor: Descriptor = {
+    ...secrets,
+    v: 1,
+    kind: "document",
+    name,
+    mime: fixture.mime,
+    thumb: null,
+  };
+  return { ciphertext, descriptor };
+}
+
+it.each([
+  ["missing", "chain_gap"],
+  ["altered", "decryption_failed"],
+  ["duplicated", "replay_duplicate"],
+])(
+  "reports a %s PDF message with the usual chat rejection",
+  async (fault, reason) => {
+    const { a, b } = await pair();
+    const { descriptor } = await documentFixture();
+    const message = encodeDescriptor(descriptor);
+    await a.sendMessage(message);
+    const frame = lastChat(a);
+    if (fault === "missing") {
+      await a.sendMessage("next");
+      await b.receive(lastChat(a));
+    } else if (fault === "altered") {
+      const bytes = c.un64(frame.ciphertext);
+      bytes[0] ^= 1;
+      await b.receive({ ...frame, ciphertext: c.b64(bytes) });
+    } else {
+      await b.receive(frame);
+      await b.receive(frame);
+    }
+    expect(b.rejected.at(-1)?.reason).toBe(reason);
+    expect(
+      b.messages.filter((record) => record.message === message),
+    ).toHaveLength(fault === "duplicated" ? 1 : 0);
+  },
+);
+
+it("refuses a signed mislabelled_document after decrypting and checking its hashes", async () => {
+  const { a, b } = await pair();
+  const { ciphertext, descriptor } = await documentFixture(
+    "mislabelled_document.pdf",
+  );
+  await a.sendMessage(encodeDescriptor(descriptor));
+  await b.receive(lastChat(a));
+  const received = parseDescriptor(b.messages.at(-1)!.message)!;
+  const info = {
+    url: "/fixture",
+    ciphertext_sha256: descriptor.ct_sha256,
+    ciphertext_size: ciphertext.length,
+  };
+  b.apiToken = "test-session";
+  vi.spyOn(transfer, "api").mockResolvedValue(info);
+  const download = vi.spyOn(transfer, "getObject");
+  const blob = vi.spyOn(URL, "createObjectURL");
+
+  const damaged = ciphertext.slice();
+  damaged[0] ^= 1;
+  download.mockResolvedValueOnce(damaged).mockResolvedValueOnce(ciphertext);
+  await expect(b.openAttachment(received)).rejects.toMatchObject({
+    code: "ciphertext_hash",
+  });
+  await expect(b.openAttachment(received)).rejects.toMatchObject({
+    code: "type",
+    message: "Attachment rejected: content does not match its declared type",
+  });
+  expect(b.wire).toContainEqual(
+    expect.objectContaining({ type: "attachment_rejected", reason: "type" }),
+  );
+  expect(b.wire.at(-1)).toMatchObject({
+    type: "security_alert",
+    alert: "attachment_rejected",
+    reason: "type",
+  });
+  expect(b.getOpenedAttachment(received)).toBeUndefined();
+  expect(blob).not.toHaveBeenCalled();
+});
+
+it("offers verified documents only as named octet-stream downloads", async () => {
+  const { b } = await pair();
+  const { ciphertext, descriptor } = await documentFixture();
+  descriptor.name = "../report\u202e.pdf";
+  b.apiToken = "test-session";
+  vi.spyOn(transfer, "api").mockResolvedValue({ url: "/fixture" });
+  vi.spyOn(transfer, "getObject").mockResolvedValue(ciphertext);
+  const blob = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fixture");
+  const opened = await b.openAttachment(descriptor);
+  expect(opened.name).toBe("_report.pdf");
+  expect((blob.mock.lastCall?.[0] as Blob).type).toBe(
+    "application/octet-stream",
+  );
+  expect(
+    b.getOpenedAttachment({ ...descriptor, name: "another.pdf" }),
+  ).toBeUndefined();
+});
+
+it("refuses documents over the configured byte limit before reading them", async () => {
+  const { a } = await pair();
+  a.apiToken = "test-session";
+  a.limits = {
+    document_max: 8,
+    image_max: 10 * 2 ** 20,
+    video_max: 50 * 2 ** 20,
+    user_quota: 200 * 2 ** 20,
+    retention_seconds: 86400,
+  };
+  const file = new File(["%PDF-1.7\n"], "report.pdf", {
+    type: "application/pdf",
+  });
+  const read = vi.spyOn(file, "arrayBuffer");
+  await expect(
+    a.sendAttachment(file, { stripMetadata: false }),
+  ).rejects.toThrow("File exceeds the");
+  expect(read).not.toHaveBeenCalled();
+});
 it("serializes concurrent sends and rejects exact replay", async () => {
   const { a, b } = await pair();
   await Promise.all([a.sendMessage("one"), a.sendMessage("two")]);
