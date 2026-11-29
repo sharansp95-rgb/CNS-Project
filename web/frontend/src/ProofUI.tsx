@@ -110,7 +110,11 @@ function AttachmentCheck({ bytes }: { bytes: Uint8Array }) {
     </section>
   );
 }
-export function PublicVerify() {
+export function PublicVerify({
+  onBack,
+}: {
+  onBack?: (e: React.MouseEvent) => void;
+}) {
   const revision = useRef(0);
   const reset = () => {
     revision.current++;
@@ -195,7 +199,9 @@ export function PublicVerify() {
           </button>
         )}
       </section>
-      <a href="/">Back to Secure Chat</a>
+      <a href="/" onClick={onBack}>
+        Back to Secure Chat
+      </a>
     </main>
   );
 }

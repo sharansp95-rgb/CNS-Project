@@ -53,6 +53,22 @@ function App() {
   const [theme, setTheme] = useState(
     localStorage.getItem("securechat-theme") || "dark",
   );
+  // In-app navigation: a full page load (plain link) would drop the in-memory
+  // session and log the user out, so /verify and "back" use the History API.
+  const [path, setPath] = useState(location.pathname);
+  useEffect(() => {
+    const onPop = () => setPath(location.pathname);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const navigate = (to: string) => (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+      return; // keep "open in new tab" working
+    e.preventDefault();
+    if (location.pathname !== to) history.pushState(null, "", to);
+    setPath(to);
+    window.scrollTo(0, 0);
+  };
   const receiptPanel = useRef<HTMLElement>(null);
   const messagesPane = useRef<HTMLDivElement>(null);
   const messageCount = session?.messages.length ?? 0;
@@ -203,7 +219,12 @@ function App() {
         Skip to main content
       </a>
       <nav aria-label="Main navigation">
-        <a className="brand" href="/" aria-label="Secure Chat home">
+        <a
+          className="brand"
+          href="/"
+          aria-label="Secure Chat home"
+          onClick={navigate("/")}
+        >
           <span className="brand-mark">
             S<span>↗</span>
           </span>
@@ -212,7 +233,9 @@ function App() {
           </span>
         </a>
         <div className="nav-right">
-          <a href="/verify">Verify a file</a>
+          <a href="/verify" onClick={navigate("/verify")}>
+            Verify a file
+          </a>
           <span className="pill">● END-TO-END ENCRYPTED</span>
           {active && (
             <button
@@ -244,8 +267,8 @@ function App() {
           </button>
         </div>
       </nav>
-      {location.pathname === "/verify" ? (
-        <PublicVerify />
+      {path === "/verify" ? (
+        <PublicVerify onBack={navigate("/")} />
       ) : !active ? (
         <main className="welcome" id="main-content" tabIndex={-1}>
           <section className="intro">
