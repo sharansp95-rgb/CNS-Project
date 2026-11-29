@@ -5,11 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .core import ACTIONS, SimpleRelay
 
 STATIC = Path(__file__).parent / "static"
+
+
+def page_html(api: str) -> str:
+    """The Mallory page; the lab serves it with its own API prefix."""
+    return (STATIC / "index.html").read_text().replace("__API__", api)
 
 
 def create_app(relay: SimpleRelay, ui_port: int) -> FastAPI:
@@ -26,7 +32,7 @@ def create_app(relay: SimpleRelay, ui_port: int) -> FastAPI:
             return JSONResponse({"error": "bad origin"}, status_code=403)
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
+            "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
             "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
         )
         response.headers["Cache-Control"] = "no-store"
@@ -34,7 +40,7 @@ def create_app(relay: SimpleRelay, ui_port: int) -> FastAPI:
 
     @app.get("/")
     def page():
-        return FileResponse(STATIC / "index.html")
+        return HTMLResponse(page_html("/api"))
 
     @app.get("/api/state")
     def state():
@@ -56,4 +62,5 @@ def create_app(relay: SimpleRelay, ui_port: int) -> FastAPI:
         relay.reset_view()
         return {"ok": True}
 
+    app.mount("/mallory-assets", StaticFiles(directory=STATIC), name="mallory-assets")
     return app

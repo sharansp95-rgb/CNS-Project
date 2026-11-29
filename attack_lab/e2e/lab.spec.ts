@@ -29,7 +29,7 @@ const attacks = [
 ];
 for (const [action, reason] of attacks)
   test("real victim detection: " + action, async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/console");
     const gate = page.getByLabel("Lab access code", { exact: true });
     if (await gate.isVisible()) {
       await gate.fill(
@@ -132,7 +132,7 @@ for (const [action, sends] of [
   ["Swap attachment object", 2],
 ] as const)
   test("real victim detection: " + action, async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/console");
     const gate = page.getByLabel("Lab access code", { exact: true });
     if (await gate.isVisible()) {
       await gate.fill(
@@ -179,7 +179,7 @@ for (const [action, sends] of [
 test("untouched lab attachment opens (control for the attachment attacks)", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/console");
   const gate = page.getByLabel("Lab access code", { exact: true });
   if (await gate.isVisible()) {
     await gate.fill(
@@ -215,7 +215,7 @@ test("untouched lab attachment opens (control for the attachment attacks)", asyn
 });
 
 async function enter(page: any) {
-  await page.goto("/");
+  await page.goto("/console");
   const gate = page.getByLabel("Lab access code", { exact: true });
   if (await gate.isVisible()) {
     await gate.fill(

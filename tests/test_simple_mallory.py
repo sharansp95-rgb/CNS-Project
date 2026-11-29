@@ -156,8 +156,9 @@ def test_arming_toggles_switches_and_fires_on_either_direction(scene):
 
 
 def test_mallory_page_has_one_set_of_three_top_buttons_and_read_only_rows():
-    page = (ROOT / "attack_lab/simple/static/index.html").read_text()
-    assert page.count('id="reset"') == 1
+    static = ROOT / "attack_lab/simple/static"
+    page = (static / "index.html").read_text() + (static / "mallory.js").read_text()
+    assert 'id="reset"' not in page
     top = page[page.index('class="attacks"') : page.index("</div>", page.index('class="attacks"'))]
     assert [n for n in ("tamper", "drop", "replay") if f'data-a="{n}"' in top] == [
         "tamper",

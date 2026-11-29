@@ -182,7 +182,7 @@ def test_separate_lab_does_not_claim_detection_for_an_attempt(site):
         headers={"origin": ORIGIN},
     )
     assert response.status_code == 200
-    html = client.get("/").text
+    html = client.get("/console").text
     assert "Attempted actions are not successful detections." in html
     assert "A missing report is never labeled" in html and "caught" in html
     events = lab.state.relay.events

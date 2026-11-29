@@ -12,12 +12,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, insert, select, update
 
 from attack_lab.access import LabAccessGate
-from attack_lab.relay import RogueRelay, lab_database
+from attack_lab.relay import lab_database
+from attack_lab.simple.app import STATIC as MALLORY_STATIC
+from attack_lab.simple.app import page_html as mallory_page
+from attack_lab.simple.core import ACTIONS as MALLORY_ACTIONS
+from attack_lab.simple.core import SimpleRelay
 from auth.password_hash import hash_password
 from server.db import PROJECT_ROOT, attachments, metadata, users
 from server.storage import LocalStorage
@@ -136,7 +140,7 @@ def create_app(*, database_url=None, origins=None, state_dir=None, tcp_port=None
     # certificates are separate from identity/TSA keys and may be ephemeral.
     if cert is None:
         cert, key = certificates(state / "certs")
-    relay = RogueRelay(certfile=cert, keyfile=key, database=database, logger=logger)
+    relay = SimpleRelay(certfile=cert, keyfile=key, database=database, logger=logger)
     # Attachments in the sandbox use the local backend only, in the lab's own
     # state directory; the lab never receives main's S3 credentials.
     storage = LocalStorage(state / "attachments")
@@ -165,6 +169,8 @@ def create_app(*, database_url=None, origins=None, state_dir=None, tcp_port=None
                         )
                     )
             with relay.attack_lock:
+                relay.rows.clear()
+                relay.armed = None
                 relay.events.clear()
                 relay.wire.clear()
                 relay.pending.clear()
@@ -270,8 +276,31 @@ def create_app(*, database_url=None, origins=None, state_dir=None, tcp_port=None
         return response
 
     @app.get("/")
+    async def mallory():
+        return HTMLResponse(mallory_page("/lab/mallory"))
+
+    @app.get("/console")
     async def index():
         return FileResponse(ROOT / "static/index.html")
+
+    @app.get("/lab/mallory/state")
+    async def mallory_state(request: Request):
+        session(request)
+        return relay.state()
+
+    @app.post("/lab/mallory/arm")
+    async def mallory_arm(request: Request):
+        session(request, True)
+        action = (await body(request)).get("action")
+        if action not in MALLORY_ACTIONS:
+            raise HTTPException(400, "unknown action")
+        return relay.arm_simple(action)
+
+    @app.post("/lab/mallory/reset")
+    async def mallory_reset(request: Request):
+        session(request, True)
+        relay.reset_view()
+        return {"ok": True}
 
     @app.get("/victim")
     async def victim():
@@ -452,6 +481,7 @@ def create_app(*, database_url=None, origins=None, state_dir=None, tcp_port=None
 
         return await asyncio.to_thread(run)
 
+    app.mount("/mallory-assets", StaticFiles(directory=MALLORY_STATIC))
     if (ROOT / "static/console-assets").exists():
         app.mount("/console-assets", StaticFiles(directory=ROOT / "static/console-assets"))
     # Reuse the real gateway unchanged, scoped to this relay and origin. The lab

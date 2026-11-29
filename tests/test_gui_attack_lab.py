@@ -120,7 +120,7 @@ def start(client):
 
 def test_site_has_persistent_banner_and_separate_control_entry(site):
     client, app = site
-    html = client.get("/").text
+    html = client.get("/console").text
     assert "ATTACK LAB — sandbox, not the real service" in html
     assert html.count("<iframe") == 2
     assert "/victim" in html

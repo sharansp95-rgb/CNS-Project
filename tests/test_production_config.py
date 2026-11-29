@@ -281,7 +281,7 @@ def test_lab_access_gate_protects_assets_controls_and_websocket(monkeypatch, tmp
             and "samesite=strict" in cookie
             and "path=/" in cookie
         )
-        assert "Try the attack" in client.get("/").text
+        assert "Try the attack" in client.get("/console").text
         assert client.get("/victim").status_code == 200
         with client.websocket_connect(
             "wss://lab.example/ws", headers={"origin": "https://lab.example"}
