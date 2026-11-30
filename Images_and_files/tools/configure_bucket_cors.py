@@ -1,0 +1,1 @@
+../../tools/configure_bucket_cors.py

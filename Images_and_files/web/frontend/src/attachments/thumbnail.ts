@@ -1,0 +1,1 @@
+../../../../../web/frontend/src/attachments/thumbnail.ts
